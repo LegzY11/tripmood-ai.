@@ -13,7 +13,7 @@ export default {
  async fetch(request,env) {
   const url=new URL(request.url);
   if(request.method==="OPTIONS") return new Response(null,{headers:{"access-control-allow-origin":"*","access-control-allow-methods":"POST,GET,OPTIONS","access-control-allow-headers":"content-type"}});
-  if(url.pathname==="/api/health") return json({ok:true,ai_configured:!!env.AI});
+  if(url.pathname==="/api/health") return json({ok:true,ai_configured:!!env.GROQ_API_KEY || !!env.AI});
   if(url.pathname==="/api/search-plan"&&request.method==="POST") {
    try {
     const body=await request.json();
@@ -29,13 +29,19 @@ export default {
     if(!loc.length)return json({error:"Не удалось найти город или указанную станцию. Уточни название."},404);
     const lat=Number(loc[0].lat),lon=Number(loc[0].lon),radius=Math.min(10000,Math.max(500,Number(body.radius)||3000));
     let kind=String(body.kind||"hidden"),tags=CATEGORIES[kind]||CATEGORIES.hidden;
-    if(env.AI) try {
-      const prompt='Classify travel request into exactly one category: views, culture, food, nightlife, nature, active, hidden. Return JSON only: {"category":"..."}\nRequest: '+wishes;
-      const ai=await env.AI.run("@cf/meta/llama-3.1-8b-instruct",{messages:[{role:"system",content:"Return only valid JSON."},{role:"user",content:prompt}],max_tokens:80});
-      const raw=ai.response||ai.result?.response||"";
-      const parsed=JSON.parse(raw.match(/\{[\s\S]*\}/)?.[0]||"{}");
+    if(env.GROQ_API_KEY) try {
+      const prompt='Classify travel request into exactly one category: views, culture, food, nightlife, nature, active, hidden. Return JSON only: {"category":"..."}\\nRequest: '+wishes;
+      const ai=await fetch("https://api.groq.com/openai/v1/chat/completions",{
+        method:"POST",
+        headers:{"authorization":"Bearer "+env.GROQ_API_KEY,"content-type":"application/json"},
+        body:JSON.stringify({model:"llama-3.3-70b-versatile",messages:[{role:"system",content:"Return only valid JSON."},{role:"user",content:prompt}],temperature:0,max_tokens:80})
+      });
+      if(!ai.ok) throw Error("Groq API error: "+ai.status);
+      const data=await ai.json();
+      const raw=data.choices?.[0]?.message?.content||"";
+      const parsed=JSON.parse(raw.match(/\\{[\\s\\S]*\\}/)?.[0]||"{}");
       if(CATEGORIES[parsed.category]){kind=parsed.category;tags=CATEGORIES[kind];}
-    } catch {}
+    } catch(e) {}
     const filters=tags.map(t=>`node(around:${radius},${lat},${lon})[tourism=${t}];way(around:${radius},${lat},${lon})[tourism=${t}];node(around:${radius},${lat},${lon})[leisure=${t}];way(around:${radius},${lat},${lon})[leisure=${t}];node(around:${radius},${lat},${lon})[amenity=${t}];way(around:${radius},${lat},${lon})[amenity=${t}];`).join("");
     const query=`[out:json][timeout:25];(${filters})out center tags 60;`;
     const placesResp=await fetch(OVERPASS,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:"data="+encodeURIComponent(query)});
