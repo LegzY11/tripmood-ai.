@@ -72,7 +72,7 @@ export default {
     if(!placesResp.ok) throw Error("Сервис OpenStreetMap временно перегружен");
     const osm=await placesResp.json();
     const places=(osm.elements||[]).filter(e=>e.tags?.name).map(e=>{const p=e.center||e;const d=distance(lat,lon,p.lat,p.lon);return {name:e.tags.name,category:e.tags.tourism||e.tags.leisure||e.tags.amenity||kind,distance_km:Math.round(d*10)/10,description:e.tags.description||e.tags.wikipedia||"",url:"https://www.openstreetmap.org/"+(e.type==="way"?"way":"node")+"/"+e.id,_d:d};}).sort((a,b)=>a._d-b._d).slice(0,30).map(({_d,...p})=>p);
-    return json({ok:true,category:kind,ai_used:aiUsed,ai_error:aiError,center:{lat,lon,label:loc[0].display_name},message:`Поиск рядом с точкой: ${loc[0].name||anchor}`,places});
+    return json({ok:true,category:kind,ai_used:aiUsed,ai_error:aiError,geocoder:geoProvider,center:{lat,lon,label:loc[0].display_name},message:`Поиск рядом с точкой: ${loc[0].name||anchor}`,places});
    } catch(e){return json({error:e.message||"Внутренняя ошибка сервера"},200);}
   }
   if(url.pathname==="/api/chat") return json({error:"Чат временно отключён. Основной поиск мест доступен."},503);
