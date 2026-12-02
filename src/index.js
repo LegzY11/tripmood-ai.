@@ -13,7 +13,7 @@ export default {
  async fetch(request,env) {
   const url=new URL(request.url);
   if(request.method==="OPTIONS") return new Response(null,{headers:{"access-control-allow-origin":"*","access-control-allow-methods":"POST,GET,OPTIONS","access-control-allow-headers":"content-type"}});
-  if(url.pathname==="/api/health") return json({ok:true,ai_configured:!!env.GROQ_API_KEY || !!env.AI});
+  if(url.pathname==="/api/health") return json({ok:true,ai_configured:!!env.GROQ_API_KEY || !!env.AI,ai_provider:env.GROQ_API_KEY?"groq":env.AI?"workers-ai":"none"});
   if(url.pathname==="/api/search-plan"&&request.method==="POST") {
    try {
     const body=await request.json();
@@ -29,6 +29,7 @@ export default {
     if(!loc.length)return json({error:"Не удалось найти город или указанную станцию. Уточни название."},404);
     const lat=Number(loc[0].lat),lon=Number(loc[0].lon),radius=Math.min(10000,Math.max(500,Number(body.radius)||3000));
     let kind=String(body.kind||"hidden"),tags=CATEGORIES[kind]||CATEGORIES.hidden;
+    let aiUsed=false,aiError=null;
     if(env.GROQ_API_KEY) try {
       const prompt='Classify travel request into exactly one category: views, culture, food, nightlife, nature, active, hidden. Return JSON only: {"category":"..."}\\nRequest: '+wishes;
       const ai=await fetch("https://api.groq.com/openai/v1/chat/completions",{
@@ -48,7 +49,7 @@ export default {
     if(!placesResp.ok) throw Error("Сервис OpenStreetMap временно перегружен");
     const osm=await placesResp.json();
     const places=(osm.elements||[]).filter(e=>e.tags?.name).map(e=>{const p=e.center||e;const d=distance(lat,lon,p.lat,p.lon);return {name:e.tags.name,category:e.tags.tourism||e.tags.leisure||e.tags.amenity||kind,distance_km:Math.round(d*10)/10,description:e.tags.description||e.tags.wikipedia||"",url:"https://www.openstreetmap.org/"+(e.type==="way"?"way":"node")+"/"+e.id,_d:d};}).sort((a,b)=>a._d-b._d).slice(0,30).map(({_d,...p})=>p);
-    return json({ok:true,category:kind,center:{lat,lon,label:loc[0].display_name},message:`Поиск рядом с точкой: ${loc[0].name||anchor}`,places});
+    return json({ok:true,category:kind,ai_used:aiUsed,ai_error:aiError,center:{lat,lon,label:loc[0].display_name},message:`Поиск рядом с точкой: ${loc[0].name||anchor}`,places});
    } catch(e){return json({error:e.message||"Внутренняя ошибка сервера"},200);}
   }
   if(url.pathname==="/api/chat") return json({error:"Чат временно отключён. Основной поиск мест доступен."},503);
