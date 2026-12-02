@@ -1,25 +1,33 @@
-name: Deploy TripMood to Cloudflare Workers
+name: Publish TripMood on GitHub Pages
 on:
   push:
     branches: [main]
     paths:
       - 'public/**'
-      - 'src/**'
-      - 'wrangler.jsonc'
-      - 'package.json'
       - '.github/workflows/cloudflare-deploy.yml'
   workflow_dispatch:
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+concurrency:
+  group: pages
+  cancel-in-progress: true
 jobs:
   deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Configure GitHub Pages
+        uses: actions/configure-pages@v5
+      - name: Upload site
+        uses: actions/upload-pages-artifact@v3
         with:
-          node-version: 22
-      - run: npm install
+          path: ./public
       - name: Deploy
-        run: npx wrangler deploy
-        env:
-          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
-          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        id: deployment
+        uses: actions/deploy-pages@v4
