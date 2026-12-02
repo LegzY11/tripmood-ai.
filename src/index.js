@@ -66,27 +66,37 @@ export default {
       const parsed=JSON.parse(cleaned);
       if(CATEGORIES[parsed.category]){kind=parsed.category;tags=CATEGORIES[kind];aiUsed=true;}
     } catch(e) { aiError=String(e.message||e).slice(0,180); }
-    // Один компактный Overpass-запрос вместо десятков отдельных выражений.
-    const tagPattern=tags.join("|");
-    const query=`[out:json][timeout:18];(nwr(around:${radius},${lat},${lon})[tourism~"^(${tagPattern})$"];nwr(around:${radius},${lat},${lon})[leisure~"^(${tagPattern})$"];nwr(around:${radius},${lat},${lon})[amenity~"^(${tagPattern})$"];);out center tags 60;`;
-    const overpassServers=[
-      "https://overpass-api.de/api/interpreter",
-      "https://overpass.kumi.systems/api/interpreter",
-      "https://overpass.private.coffee/api/interpreter",
-      "https://overpass.nchc.org.tw/api/interpreter"
-    ];
-    let osm=null,overpassErrors=[];
-    for(const server of overpassServers){
-      try{
-        const resp=await fetch(server,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded","accept":"application/json"},body:"data="+encodeURIComponent(query),signal:AbortSignal.timeout(20000)});
-        if(!resp.ok){overpassErrors.push(new URL(server).hostname+" HTTP "+resp.status);continue;}
-        const parsed=await resp.json();
-        if(!Array.isArray(parsed.elements))throw Error("Некорректный ответ Overpass");
-        osm=parsed;break;
-      }catch(e){overpassErrors.push(new URL(server).hostname+": "+String(e.message||e).slice(0,90));}
-    }
-    if(!osm)return json({error:"Все доступные серверы OpenStreetMap сейчас перегружены. Повтори поиск через минуту.",overpass_errors:overpassErrors,geocoder:geoProvider},503);
-    const places=(osm.elements||[]).filter(e=>e.tags?.name).map(e=>{const p=e.center||e;const d=distance(lat,lon,p.lat,p.lon);return {name:e.tags.name,category:e.tags.tourism||e.tags.leisure||e.tags.amenity||kind,distance_km:Math.round(d*10)/10,description:e.tags.description||e.tags.wikipedia||"",url:"https://www.openstreetmap.org/"+(e.type==="way"?"way":"node")+"/"+e.id,_d:d};}).sort((a,b)=>a._d-b._d).slice(0,30).map(({_d,...p})=>p);
+    // Photon Reverse API возвращает реальные OSM-объекты в заданном радиусе.
+    // Это убирает зависимость от перегруженных публичных Overpass-инстансов.
+    const photonTags={
+      views:["tourism:viewpoint","tourism:attraction","tourism:artwork","man_made:observatory"],
+      culture:["tourism:museum","historic:monument","historic:memorial","historic:castle","historic:archaeological_site","amenity:arts_centre"],
+      food:["amenity:restaurant","amenity:cafe","amenity:food_court","amenity:marketplace","shop:bakery"],
+      nightlife:["amenity:bar","amenity:pub","amenity:nightclub","amenity:music_venue"],
+      nature:["leisure:park","leisure:garden","natural:wood","natural:water","leisure:nature_reserve"],
+      active:["leisure:sports_centre","leisure:pitch","leisure:stadium"],
+      hidden:["tourism:artwork","tourism:attraction","tourism:viewpoint","historic:monument","historic:memorial","historic:archaeological_site","leisure:park","amenity:arts_centre"]
+    };
+    const selectedTags=photonTags[kind]||photonTags.hidden;
+    const params=new URLSearchParams({lon:String(lon),lat:String(lat),radius:String(Math.max(0.5,radius/1000)),limit:"50",lang:"ru"});
+    for(const tag of selectedTags)params.append("osm_tag",tag);
+    let photonPlaces=null,photonError=null;
+    try{
+      const resp=await fetch("https://photon.komoot.io/reverse?"+params.toString(),{headers:{"accept":"application/geo+json"},signal:AbortSignal.timeout(18000)});
+      if(!resp.ok)throw Error("Photon HTTP "+resp.status);
+      photonPlaces=await resp.json();
+      if(!Array.isArray(photonPlaces.features))throw Error("Некорректный ответ Photon");
+    }catch(e){photonError=String(e.message||e).slice(0,160);}
+    if(!photonPlaces)return json({error:"Сервис поиска мест Photon временно недоступен. Попробуй позже.",provider_error:photonError,geocoder:geoProvider},503);
+    const places=photonPlaces.features.map(feature=>{
+      const p=feature.properties||{},coords=feature.geometry?.coordinates||[];
+      const plon=Number(coords[0]),plat=Number(coords[1]);
+      if(!p.name||!Number.isFinite(plat)||!Number.isFinite(plon))return null;
+      const d=distance(lat,lon,plat,plon);
+      const osmType=({N:"node",W:"way",R:"relation"})[p.osm_type]||"node";
+      const address=[p.street,p.housenumber,p.city||p.district].filter(Boolean).join(", ");
+      return {name:p.name,category:[p.osm_key,p.osm_value].filter(Boolean).join(" / ")||kind,distance_km:Math.round(d*10)/10,address,description:p.extra?.description||"",url:p.osm_id?"https://www.openstreetmap.org/"+osmType+"/"+p.osm_id:"https://www.openstreetmap.org/?mlat="+plat+"&mlon="+plon,_d:d};
+    }).filter(Boolean).sort((a,b)=>a._d-b._d).slice(0,30).map(({_d,...p})=>p);
     return json({ok:true,category:kind,ai_used:aiUsed,ai_error:aiError,geocoder:geoProvider,center:{lat,lon,label:loc[0].display_name},message:`Поиск рядом с точкой: ${loc[0].name||anchor}`,places});
    } catch(e){return json({error:e.message||"Внутренняя ошибка сервера"},200);}
   }
