@@ -11,61 +11,19 @@
 <div class="field"><label for="radius">Радиус поиска</label><select id="radius"><option value="1500">1,5 км</option><option value="3000" selected>3 км</option><option value="5000">5 км</option><option value="10000">10 км</option></select></div></div><button class="btn" id="search">Подобрать места</button><div class="hint">Источники мест: OpenStreetMap. Пожелания учитываются при выборе категории и радиуса поиска.</div><div class="status" id="status" aria-live="polite"></div></section><section id="results" class="results"></section></main>
 <script>
 const $=id=>document.getElementById(id);
-const CATEGORY_TAGS={
- views:[["tourism","viewpoint"],["tourism","attraction"],["man_made","tower"]],
- culture:[["tourism","museum"],["historic","*"],["amenity","arts_centre"]],
- food:[["amenity","restaurant"],["amenity","cafe"],["shop","bakery"],["amenity","food_court"]],
- nightlife:[["amenity","bar"],["amenity","pub"],["amenity","nightclub"],["amenity","music_venue"]],
- nature:[["leisure","park"],["leisure","garden"],["leisure","nature_reserve"],["natural","wood"]],
- active:[["leisure","sports_centre"],["leisure","pitch"],["leisure","fitness_centre"]],
- hidden:[["tourism","artwork"],["tourism","attraction"],["tourism","viewpoint"],["historic","*"],["leisure","garden"],["amenity","arts_centre"]]
-};
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-async function getJSON(url,options={},timeout=18000){
- const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeout);
- try{const response=await fetch(url,{...options,signal:controller.signal});if(!response.ok)throw Error("HTTP "+response.status);return await response.json()}
- finally{clearTimeout(timer)}
-}
-function classify(wishes,selected){
- const s=(wishes||"").toLowerCase();
- if(/еда|ресторан|кафе|кофе|вкусн|поесть|food|cafe|restaurant/.test(s))return "food";
- if(/бар|клуб|вечерин|ночн|party|nightlife|night club/.test(s))return "nightlife";
- if(/музе|истори|архитект|памятник|museum|history|historic/.test(s))return "culture";
- if(/парк|природ|лес|сад|озер|nature|park|garden/.test(s))return "nature";
- if(/спорт|актив|велосипед|скейт|sport|active/.test(s))return "active";
- if(/вид|панорам|закат|смотров|красив|view|panorama/.test(s))return "views";
- return selected||"hidden";
-}
-function haversine(a,b,c,d){const r=Math.PI/180,dl=(c-a)*r,dn=(d-b)*r,x=Math.sin(dl/2)**2+Math.cos(a*r)*Math.cos(c*r)*Math.sin(dn/2)**2;return 6371*2*Math.atan2(Math.sqrt(x),Math.sqrt(1-x))}
-function escapeHTML(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
-$( "search").addEventListener("click",async()=>{
- const btn=$("search"),status=$("status"),out=$("results");btn.disabled=true;out.innerHTML="";status.textContent="Определяем точку поиска…";
+function esc(s){return String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]))}
+$("search").addEventListener("click",async()=>{
+ const btn=$("search"),status=$("status"),out=$("results");
+ btn.disabled=true;out.innerHTML="";status.textContent="Отправляем запрос TripMood AI…";
  try{
-  const country=$("country").value.trim(),city=$("city").value.trim(),wishes=$("wishes").value.trim();
-  if(!country||!city)throw Error("Укажи страну и город");
-  const station=wishes.match(/(?:метро|станци[яи]|near|metro)\s*[«"']?([^,.;!?]+)[»"']?/i);
-  const anchor=station?station[1].trim()+", "+city+", "+country:city+", "+country;
-  let locations=await getJSON("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q="+encodeURIComponent(anchor),{},15000);
-  if(!locations.length&&station)locations=await getJSON("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q="+encodeURIComponent(city+", "+country),{},15000);
-  if(!locations.length)throw Error("Не удалось найти город или станцию. Проверь написание.");
-  const loc=locations[0],lat=Number(loc.lat),lon=Number(loc.lon),radius=Math.min(10000,Math.max(500,Number($("radius").value)||3000));
-  const category=classify(wishes,$("kind").value),pairs=CATEGORY_TAGS[category]||CATEGORY_TAGS.hidden;
-  status.textContent="Ищем интересные места на OpenStreetMap…";
-  const clauses=pairs.map(([k,v])=>{const val=v==="*"?"":'["'+k+'"="'+v+'"]';return "node(around:"+radius+","+lat+","+lon+")"+val+";way(around:"+radius+","+lat+","+lon+")"+val+";relation(around:"+radius+","+lat+","+lon+")"+val+";"}).join("");
-  const query="[out:json][timeout:25];("+clauses+");out center tags;";
-  let osm,lastError;
-  for(const endpoint of ["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter","https://overpass.private.coffee/api/interpreter"]){
-   try{osm=await getJSON(endpoint,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded;charset=UTF-8"},body:"data="+encodeURIComponent(query)},35000);break}catch(e){lastError=e;await sleep(500)}
-  }
-  if(!osm)throw Error("Сервисы карт временно перегружены. Попробуй ещё раз через минуту.");
-  const seen=new Set(),places=(osm.elements||[]).filter(e=>e.tags?.name).map(e=>{
-   const p=e.center||e;if(!p.lat||!p.lon)return null;const key=e.tags.name+"|"+Math.round(p.lat*10000)+"|"+Math.round(p.lon*10000);if(seen.has(key))return null;seen.add(key);
-   const d=haversine(lat,lon,p.lat,p.lon),type=e.tags.tourism||e.tags.historic||e.tags.amenity||e.tags.leisure||e.tags.natural||e.tags.shop||category;
-   const osmType=e.type==="way"?"way":e.type==="relation"?"relation":"node";
-   return {name:e.tags.name,category:type,distance:d,url:"https://www.openstreetmap.org/"+osmType+"/"+e.id,description:e.tags.description||e.tags.wikipedia||e.tags["name:en"]||""};
-  }).filter(Boolean).sort((a,b)=>a.distance-b.distance).slice(0,30);
-  status.textContent=places.length?"Подобрали "+places.length+" мест рядом с "+(station?station[1].trim():city)+".":"Мест по этому запросу не найдено. Увеличь радиус или выбери другую категорию.";
-  out.innerHTML=places.map(p=>'<article class="place"><span class="pill">'+escapeHTML(p.category)+'</span><h3>'+escapeHTML(p.name)+'</h3><p>'+(p.description?escapeHTML(p.description):"Интересное место на карте")+' · '+p.distance.toFixed(1)+' км</p><a target="_blank" rel="noopener noreferrer" href="'+escapeHTML(p.url)+'">Открыть на карте ↗</a></article>').join("");
+  const payload={country:$("country").value.trim(),city:$("city").value.trim(),wishes:$("wishes").value.trim(),kind:$("kind").value,radius:Number($("radius").value)};
+  if(!payload.country||!payload.city)throw Error("Укажи страну и город");
+  const response=await fetch("/api/search-plan",{method:"POST",headers:{"content-type":"application/json"},body:JSON.stringify(payload)});
+  const data=await response.json();
+  if(!response.ok||data.error)throw Error(data.error||"Ошибка сервера");
+  const places=data.places||[];
+  status.textContent=places.length?"TripMood подобрал "+places.length+" мест. Категория: "+data.category+".":"По этому запросу мест не найдено. Попробуй увеличить радиус.";
+  out.innerHTML=places.map(p=>'<article class="place"><span class="pill">'+esc(p.category)+'</span><h3>'+esc(p.name)+'</h3><p>'+(p.description?esc(p.description):"Интересное место на карте")+' · '+Number(p.distance_km||0).toFixed(1)+' км</p><a target="_blank" rel="noopener noreferrer" href="'+esc(p.url)+'">Открыть на карте ↗</a></article>').join("");
  }catch(e){status.textContent="Не удалось выполнить поиск: "+e.message;out.innerHTML=""}
  finally{btn.disabled=false}
 });
