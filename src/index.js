@@ -22,11 +22,33 @@ export default {
     let anchor=city+", "+country;
     const metro=wishes.match(/(?:метро|станци[яи]|near|metro)\s*["«]?([^,.;!?]+)["»]?/i);
     if(metro) anchor=metro[1].trim()+", "+city+", "+country;
-    const geo=await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q="+encodeURIComponent(anchor),{headers:{"user-agent":"TripMood/1.0 contact: support@example.com"}});
-    if(!geo.ok) throw Error("Геокодер временно недоступен");
-    let loc=await geo.json();
-    if(!loc.length&&anchor!==city+", "+country){const fallback=await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q="+encodeURIComponent(city+", "+country),{headers:{"user-agent":"TripMood/1.0"}});loc=await fallback.json();}
-    if(!loc.length)return json({error:"Не удалось найти город или указанную станцию. Уточни название."},404);
+    // Геокодирование с резервными провайдерами: Photon -> Nominatim.
+    // Сначала пробуем точку из пожелания (например, станцию метро), затем город.
+    const candidates=[...new Set([anchor,city+", "+country])];
+    let loc=null, geoProvider=null, lastGeoError=null;
+    for (const candidate of candidates) {
+      try {
+        const photon=await fetch("https://photon.komoot.io/api/?limit=1&q="+encodeURIComponent(candidate),{headers:{"accept":"application/json"},signal:AbortSignal.timeout(8000)});
+        if(photon.ok){
+          const pdata=await photon.json();
+          const feature=pdata.features?.[0];
+          if(feature?.geometry?.coordinates?.length===2){
+            const [plon,plat]=feature.geometry.coordinates;
+            loc=[{lat:String(plat),lon:String(plon),name:feature.properties?.name||candidate,display_name:[feature.properties?.name,feature.properties?.city,feature.properties?.state,feature.properties?.country].filter(Boolean).join(", ")}];
+            geoProvider="photon";
+            break;
+          }
+        } else lastGeoError="Photon HTTP "+photon.status;
+      } catch(e){lastGeoError=String(e.message||e);}
+      try {
+        const nom=await fetch("https://nominatim.openstreetmap.org/search?format=jsonv2&limit=1&q="+encodeURIComponent(candidate),{headers:{"user-agent":"TripMood/1.0","accept":"application/json"},signal:AbortSignal.timeout(8000)});
+        if(nom.ok){
+          const ndata=await nom.json();
+          if(ndata.length){loc=ndata;geoProvider="nominatim";break;}
+        } else lastGeoError="Nominatim HTTP "+nom.status;
+      } catch(e){lastGeoError=String(e.message||e);}
+    }
+    if(!loc?.length)return json({error:"Геокодеры временно недоступны или не нашли адрес. Попробуй ещё раз или укажи только город.",geo_error:lastGeoError},503);
     const lat=Number(loc[0].lat),lon=Number(loc[0].lon),radius=Math.min(10000,Math.max(500,Number(body.radius)||3000));
     let kind=String(body.kind||"hidden"),tags=CATEGORIES[kind]||CATEGORIES.hidden;
     let aiUsed=false,aiError=null;
