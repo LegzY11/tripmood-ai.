@@ -40,9 +40,10 @@ export default {
       if(!ai.ok) throw Error("Groq API error: "+ai.status);
       const data=await ai.json();
       const raw=data.choices?.[0]?.message?.content||"";
-      const parsed=JSON.parse(raw.match(/\\{[\\s\\S]*\\}/)?.[0]||"{}");
-      if(CATEGORIES[parsed.category]){kind=parsed.category;tags=CATEGORIES[kind];}
-    } catch(e) {}
+      const cleaned=raw.trim().replace(/^```(?:json)?\\s*/i,"").replace(/\\s*```$/,"");
+      const parsed=JSON.parse(cleaned);
+      if(CATEGORIES[parsed.category]){kind=parsed.category;tags=CATEGORIES[kind];aiUsed=true;}
+} catch(e) { aiError=String(e.message||e).slice(0,180); }
     const filters=tags.map(t=>`node(around:${radius},${lat},${lon})[tourism=${t}];way(around:${radius},${lat},${lon})[tourism=${t}];node(around:${radius},${lat},${lon})[leisure=${t}];way(around:${radius},${lat},${lon})[leisure=${t}];node(around:${radius},${lat},${lon})[amenity=${t}];way(around:${radius},${lat},${lon})[amenity=${t}];`).join("");
     const query=`[out:json][timeout:25];(${filters})out center tags 60;`;
     const placesResp=await fetch(OVERPASS,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:"data="+encodeURIComponent(query)});
