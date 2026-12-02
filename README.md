@@ -1,29 +1,15 @@
-# TripMood — онлайн-версия
+# TripMood — Cloudflare Workers
 
-TripMood помогает находить туристические места по интересам: красивые виды, необычные локации, ночная жизнь, еда, культура, природа и активный отдых.
+TripMood is a responsive Russian-language travel discovery site. It geocodes a city or a metro/station mentioned in free-text wishes, then searches OpenStreetMap around that point. Cloudflare Workers AI optionally classifies the request; deterministic fallback keeps search available if AI is unavailable.
 
-## Архитектура
-- Сайт: адаптивный HTML-интерфейс (`tripmood.html`).
-- Backend: Python + FastAPI.
-- AI: Gemini API выбирает категории поиска и отвечает в чате.
-- Места: OpenStreetMap / Nominatim / Overpass.
-- Хостинг: Render.
+## Deploy
+Add GitHub Actions repository secrets `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID`. The token needs permission to deploy Workers. Push to `main` or run the workflow manually under Actions.
 
-## Публикация
-1. Создайте API-ключ в [Google AI Studio](https://aistudio.google.com/app/apikey).
-2. Не добавляйте ключ в GitHub, HTML или README.
-3. Войдите в [Render](https://render.com/) через GitHub.
-4. Выберите **New → Blueprint** и подключите этот репозиторий. Render прочитает `render.yaml`.
-5. В настройках сервиса откройте **Environment** и добавьте `GEMINI_API_KEY` со значением из AI Studio.
-6. Дождитесь статуса **Live** и откройте выданный Render URL.
+## Local development
+Run `npm install` and `npm run dev`.
 
-## Проверка
-- Главная страница: URL сервиса.
-- Состояние backend: `/api/health`.
-- После настройки ключа поле `api_key_configured` должно быть `true`.
+## API
+- `GET /api/health`
+- `POST /api/search-plan` with `country`, `city`, `wishes`, `kind`, `radius`
 
-## Ограничения
-Render Free может останавливать сервис после периода бездействия; первый запрос после простоя может быть медленным. У Gemini API и OpenStreetMap есть ограничения частоты запросов. Перед демонстрацией откройте сайт заранее и выполните пробный поиск.
-
-## Безопасность
-Ключ Gemini хранится только в переменных окружения Render. Не публикуйте его в репозитории и не отправляйте в чат.
+No secret is stored in browser code. Places and geocoding are provided by OpenStreetMap services.
