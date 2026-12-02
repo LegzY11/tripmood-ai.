@@ -66,11 +66,26 @@ export default {
       const parsed=JSON.parse(cleaned);
       if(CATEGORIES[parsed.category]){kind=parsed.category;tags=CATEGORIES[kind];aiUsed=true;}
     } catch(e) { aiError=String(e.message||e).slice(0,180); }
-    const filters=tags.map(t=>`node(around:${radius},${lat},${lon})[tourism=${t}];way(around:${radius},${lat},${lon})[tourism=${t}];node(around:${radius},${lat},${lon})[leisure=${t}];way(around:${radius},${lat},${lon})[leisure=${t}];node(around:${radius},${lat},${lon})[amenity=${t}];way(around:${radius},${lat},${lon})[amenity=${t}];`).join("");
-    const query=`[out:json][timeout:25];(${filters})out center tags 60;`;
-    const placesResp=await fetch(OVERPASS,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded"},body:"data="+encodeURIComponent(query)});
-    if(!placesResp.ok) throw Error("Сервис OpenStreetMap временно перегружен");
-    const osm=await placesResp.json();
+    // Один компактный Overpass-запрос вместо десятков отдельных выражений.
+    const tagPattern=tags.join("|");
+    const query=`[out:json][timeout:18];(nwr(around:${radius},${lat},${lon})[tourism~"^(${tagPattern})$"];nwr(around:${radius},${lat},${lon})[leisure~"^(${tagPattern})$"];nwr(around:${radius},${lat},${lon})[amenity~"^(${tagPattern})$"];);out center tags 60;`;
+    const overpassServers=[
+      "https://overpass-api.de/api/interpreter",
+      "https://overpass.kumi.systems/api/interpreter",
+      "https://overpass.private.coffee/api/interpreter",
+      "https://overpass.nchc.org.tw/api/interpreter"
+    ];
+    let osm=null,overpassErrors=[];
+    for(const server of overpassServers){
+      try{
+        const resp=await fetch(server,{method:"POST",headers:{"content-type":"application/x-www-form-urlencoded","accept":"application/json"},body:"data="+encodeURIComponent(query),signal:AbortSignal.timeout(20000)});
+        if(!resp.ok){overpassErrors.push(new URL(server).hostname+" HTTP "+resp.status);continue;}
+        const parsed=await resp.json();
+        if(!Array.isArray(parsed.elements))throw Error("Некорректный ответ Overpass");
+        osm=parsed;break;
+      }catch(e){overpassErrors.push(new URL(server).hostname+": "+String(e.message||e).slice(0,90));}
+    }
+    if(!osm)return json({error:"Все доступные серверы OpenStreetMap сейчас перегружены. Повтори поиск через минуту.",overpass_errors:overpassErrors,geocoder:geoProvider},503);
     const places=(osm.elements||[]).filter(e=>e.tags?.name).map(e=>{const p=e.center||e;const d=distance(lat,lon,p.lat,p.lon);return {name:e.tags.name,category:e.tags.tourism||e.tags.leisure||e.tags.amenity||kind,distance_km:Math.round(d*10)/10,description:e.tags.description||e.tags.wikipedia||"",url:"https://www.openstreetmap.org/"+(e.type==="way"?"way":"node")+"/"+e.id,_d:d};}).sort((a,b)=>a._d-b._d).slice(0,30).map(({_d,...p})=>p);
     return json({ok:true,category:kind,ai_used:aiUsed,ai_error:aiError,geocoder:geoProvider,center:{lat,lon,label:loc[0].display_name},message:`Поиск рядом с точкой: ${loc[0].name||anchor}`,places});
    } catch(e){return json({error:e.message||"Внутренняя ошибка сервера"},200);}
